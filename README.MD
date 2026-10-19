@@ -19,6 +19,7 @@ export BACKUP_SSH_KEY=/root/.ssh/backup_ed25519
 | `backup.sh` | Hauptprogramm. Ohne weitere Variablen läuft Borg. |
 | `borg-backup.sh` | Ruft `backup.sh` auf. Gesetztes `BACKUP_RESTIC=y` bleibt wirksam. |
 | `repo-init.sh` | Legt die Repositorys der gewählten Backends an, wenn sie noch nicht existieren. |
+| `mount-backup.sh` | Terminal-Menü. Hängt das gewählte Backup ein. |
 | `restic-backup.sh` | Nur Restic. Setzt `RESTIC_PROGRAM=restic`. |
 | `rustic-backup.sh` | Nur Rustic. Setzt `RESTIC_PROGRAM=rustic`. |
 | `qemu-backup.sh <vm>` | Eine VM, Backends wie in der Umgebung gesetzt. |
@@ -71,6 +72,20 @@ export BACKUP_SSH_KEY=/root/.ssh/backup_ed25519
 ```
 
 Fällt eines der beiden Backends aus, läuft das andere zu Ende. Der VM-Overlay wird danach zurückgeführt und der LXC-Snapshot gelöscht. Der Lauf endet dann mit Status 1. Status 0 ist Erfolg, Status 2 eine Warnung. Jeder andere Status ist ein Fehler.
+
+## Backup einhängen
+
+```bash
+export BORG_PASSPHRASE='geheim'
+export BORG_REPO='ssh://backup@backuphost/./repo'
+export BACKUP_SSH_KEY=/root/.ssh/backup_ed25519
+
+./mount-backup.sh
+```
+
+`mount-backup.sh` liest dieselben Zugangsdaten und Backends wie das Backup. Sind Borg und Restic oder Rustic gleichzeitig gewählt, kommt zuerst die Auswahl des Backends. Danach zeigt das Menü die Archive oder Schnappschüsse, das neueste oben. Die Dateien des gewählten Backups liegen am Einhängepunkt. Vorgabe ist `/mnt`. Ein Argument, die Variable `BACKUP_MOUNTPOINT` oder die Eingabe im Menü setzt einen anderen absoluten Pfad. Das Fenster bleibt offen, solange das Backup eingehängt ist. OK hängt es aus.
+
+Dafür wird FUSE benötigt. `whiptail` stellt das Menü. Fehlt es, nimmt das Skript `dialog`, sonst eine nummerierte Liste. Die Schnappschussliste von Restic und Rustic liest `python3`.
 
 ## Ablauf
 
