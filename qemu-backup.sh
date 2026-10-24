@@ -237,7 +237,7 @@ if [[ -n "$domain" ]]; then
     done
 
     d=$(echo "$domain" | tr "[:upper:]" "[:lower:]")
-    if [[ "$d" != "pfsense" && "$d" != "opnsense" ]]; then
+    if [[ "$d" != pfsense* && "$d" != opnsense* ]]; then
         echo "Sending TRIM command to $domain"
         virsh domfstrim "$domain"
         echo "Waiting for TRIM on $domain"
