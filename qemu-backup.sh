@@ -10,13 +10,18 @@ source "$SCRIPT_DIR/backup-borg.sh"
 source "$SCRIPT_DIR/backup-restic.sh"
 resolve_backends
 
+# 2h bei 10s-Intervall
+DOMSTATE_TRIES=${DOMSTATE_TRIES:-720}
+START_TRIES=${START_TRIES:-3}
+START_PAUSE=${START_PAUSE:-60}
+
 wait_for_domstate() {
     local domain=$1 want=$2 tries=0 state
     while true; do
         state=$(virsh domstate "$domain" 2>/dev/null | tr -d '\r')
         [[ "$state" == "$want" ]] && return 0
         tries=$((tries + 1))
-        if [[ $tries -gt 300 ]]; then
+        if [[ $tries -gt $DOMSTATE_TRIES ]]; then
             echo "timeout: $domain ist ${state:-unbekannt}, erwartet $want"
             return 1
         fi
@@ -28,7 +33,7 @@ wait_for_agent() {
     local domain=$1 tries=0
     while ! virsh guestinfo "$domain" --hostname >/dev/null 2>&1; do
         tries=$((tries + 1))
-        if [[ $tries -gt 300 ]]; then
+        if [[ $tries -gt $DOMSTATE_TRIES ]]; then
             echo "timeout: QEMU-Agent auf $domain antwortet nicht"
             return 1
         fi
@@ -38,6 +43,21 @@ wait_for_agent() {
 
 dom_state() {
     virsh domstate "$1" 2>/dev/null | tr -d '\r'
+}
+
+start_domain() {
+    local domain=$1 attempt=1
+    while true; do
+        if virsh start "$domain"; then
+            return 0
+        fi
+        echo "start failed for $domain (Versuch $attempt/$START_TRIES)"
+        if [[ $attempt -ge $START_TRIES ]]; then
+            return 1
+        fi
+        attempt=$((attempt + 1))
+        sleep "$START_PAUSE"
+    done
 }
 
 wake_if_suspended() {
@@ -77,7 +97,29 @@ restore_suspended() {
     esac
 }
 
+ensure_domain_running() {
+    local state
+    [ -n "$restart_after_shutdown" ] || return 0
+    restart_after_shutdown=
+    state=$(dom_state "$domain")
+    case "$state" in
+        running)
+            return 0
+            ;;
+        "shut off")
+            ;;
+        *)
+            echo "cleanup: warte auf shut off von $domain (aktuell ${state:-unbekannt})"
+            wait_for_domstate "$domain" "shut off" || return 1
+            ;;
+    esac
+    echo "cleanup: starte $domain erneut"
+    start_domain "$domain" || return 1
+    wait_for_domstate "$domain" running || return 1
+}
+
 cleanup_qemu() {
+    ensure_domain_running || echo "error: cleanup konnte $domain nicht starten"
     restore_suspended
     remove_ssh_wrapper
 }
@@ -103,6 +145,7 @@ create_snapshot() {
     fi
 
     echo "snapshot failed for $domain, restarting guest"
+    restart_after_shutdown=1
     state=$(virsh domstate "$domain" 2>/dev/null | tr -d '\r')
     if [[ "$state" != "shut off" ]]; then
         if ! virsh shutdown "$domain"; then
@@ -114,13 +157,13 @@ create_snapshot() {
         fi
     fi
 
-    if ! virsh start "$domain"; then
-        echo "start failed for $domain"
+    if ! start_domain "$domain"; then
         return 1
     fi
     if ! wait_for_domstate "$domain" "running"; then
         return 1
     fi
+    restart_after_shutdown=
     if ! wait_for_agent "$domain"; then
         return 1
     fi
@@ -205,6 +248,7 @@ if [[ -n "$domain" ]]; then
         exit 1
     fi
     was_suspended=
+    restart_after_shutdown=
     trap cleanup_qemu EXIT
     if ! virsh list --all --name | grep -Fxq -- "$domain"; then
         echo "error: VM nicht gefunden"
